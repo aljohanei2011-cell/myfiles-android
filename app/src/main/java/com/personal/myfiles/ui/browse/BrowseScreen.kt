@@ -138,6 +138,7 @@ fun BrowserPane(vm: MainViewModel, pane: PaneState, index: Int, nav: NavControll
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
+            if (index == 0 && vm.tabs.size > 1) TabStrip(vm)
             Breadcrumbs(pane) { vm.activePane = index }
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
@@ -263,6 +264,11 @@ private fun PaneTopBar(vm: MainViewModel, pane: PaneState, index: Int, nav: NavC
                             onClick = { menu = false; s.toggleFavorite(loc.path) },
                         )
                     }
+                    if (index == 0) DropdownMenuItem(
+                        text = { Text("لسان جديد") },
+                        leadingIcon = { Icon(Icons.Rounded.Tab, null) },
+                        onClick = { menu = false; vm.newTab() },
+                    )
                     DropdownMenuItem(
                         text = { Text("تحديث") },
                         leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
@@ -312,6 +318,8 @@ private fun SelectionTopBar(vm: MainViewModel, pane: PaneState) {
                             onClick = { menu = false; vm.c.ops.copy(sel, vm.other(pane).location, true); pane.clearSelection() })
                     }
                     if (sel.all { it.isLocal }) {
+                        DropdownMenuItem(text = { Text("نقل إلى الخزنة") }, leadingIcon = { Icon(Icons.Rounded.Lock, null) },
+                            onClick = { menu = false; vm.dialog = com.personal.myfiles.ui.DialogReq.ToVault(sel, pane) })
                         DropdownMenuItem(text = { Text("إضافة للمفضلة") }, leadingIcon = { Icon(Icons.Rounded.StarBorder, null) },
                             onClick = {
                                 menu = false
@@ -545,6 +553,11 @@ private fun LocationsSidebar(vm: MainViewModel, nav: NavController, modifier: Mo
                 SideItem(Icons.Rounded.Star, java.io.File(p).name, selected = current.path == p) { vm.active.open(Location.Local(p)) }
             }
         }
+        item {
+            SideItem(Icons.Rounded.Lock, "الخزنة", sub = itemsLabel(vm.c.vault.items.collectAsState().value.size), selected = false) {
+                nav.navigate("vault")
+            }
+        }
         item { SideHeader("الشبكة") }
         items(conns) { c ->
             SideItem(Icons.Rounded.Dns, c.name, sub = c.type.label, selected = current is Location.Remote && current.connId == c.id) {
@@ -606,6 +619,45 @@ private fun DetailsPanel(vm: MainViewModel, nav: NavController, modifier: Modifi
                 IconButton(onClick = { vm.details = null }) { Icon(Icons.Rounded.Close, "إغلاق") }
             }
             DetailsContent(vm, e, large = true)
+        }
+    }
+}
+
+@Composable
+private fun TabStrip(vm: MainViewModel) {
+    val state = rememberLazyListState()
+    LaunchedEffect(vm.currentTab, vm.tabs.size) { state.animateScrollToItem(vm.currentTab.coerceAtLeast(0)) }
+    LazyRow(
+        state = state,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        items(vm.tabs.size) { i ->
+            val tab = vm.tabs[i]
+            val sel = i == vm.currentTab
+            Surface(
+                onClick = { vm.selectTab(i) },
+                shape = RoundedCornerShape(14.dp),
+                color = if (sel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = if (sel) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            ) {
+                Row(Modifier.padding(start = 12.dp, end = 4.dp).height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (tab.location is Location.Remote) Icons.Rounded.Dns else Icons.Rounded.Folder, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        tab.title(), style = if (sel) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp),
+                    )
+                    IconButton(onClick = { vm.closeTab(i) }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.Close, "إغلاق اللسان", Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+        item {
+            IconButton(onClick = { vm.newTab() }) { Icon(Icons.Rounded.Add, "لسان جديد") }
         }
     }
 }

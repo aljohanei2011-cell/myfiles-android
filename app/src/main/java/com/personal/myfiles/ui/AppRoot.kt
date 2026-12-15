@@ -82,9 +82,14 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
     DisposableEffect(lifecycle) {
         var first = true
         val obs = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_RESUME) {
-                if (!first) vm.onResume()
-                first = false
+            when (e) {
+                Lifecycle.Event.ON_RESUME -> {
+                    if (!first) vm.onResume()
+                    first = false
+                }
+                Lifecycle.Event.ON_START -> vm.c.vault.onAppStarted()
+                Lifecycle.Event.ON_STOP -> { vm.c.vault.onAppStopped(); vm.saveTabs() }
+                else -> {}
             }
         }
         lifecycle.addObserver(obs)
@@ -153,6 +158,7 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
                     composable("search") { SearchScreen(vm, nav) }
                     composable("category/{key}") { b -> CategoryScreen(vm, nav, b.arguments?.getString("key") ?: "recent") }
                     composable("viewer") { ViewerScreen(vm, nav) }
+                    composable("vault") { com.personal.myfiles.ui.screens.VaultScreen(vm, nav) }
                 }
                 OperationsPanel(vm, Modifier.align(Alignment.BottomCenter).padding(bottom = if (route == "browse") 88.dp else 12.dp))
             }

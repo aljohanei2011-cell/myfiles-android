@@ -129,6 +129,33 @@ fun HomeScreen(vm: MainViewModel, nav: NavController) {
                     }
                 }
 
+                // Vault
+                val vaultItems by vm.c.vault.items.collectAsState()
+                Surface(
+                    onClick = { nav.navigate("vault") },
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Rounded.Lock, null) }
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("الخزنة", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                if (vaultItems.isEmpty()) "مكان مشفّر لملفاتك الخاصة، يُفتح بالبصمة"
+                                else "${com.personal.myfiles.ui.common.itemsLabel(vaultItems.size)} · ${formatSize(vaultItems.sumOf { it.size })}",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Icon(Icons.Rounded.Fingerprint, null)
+                    }
+                }
+
                 // Recent
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("الأحدث", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))

@@ -52,7 +52,8 @@ android {
     packaging {
         resources {
             excludes += listOf(
-                "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                "META-INF/versions/**",
+                "module-info.class",
                 "META-INF/DEPENDENCIES",
                 "META-INF/LICENSE*",
                 "META-INF/NOTICE*",
@@ -98,4 +99,10 @@ dependencies {
     implementation("com.hierynomus:smbj:0.13.0")
     implementation("commons-net:commons-net:3.11.1")
     implementation("com.github.mwiede:jsch:0.2.20")
+
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("net.lingala.zip4j:zip4j:2.11.5")
+    implementation("org.apache.commons:commons-compress:1.27.1")
+    implementation("org.tukaani:xz:1.10")
+    implementation("com.github.junrar:junrar:7.5.5")
 }

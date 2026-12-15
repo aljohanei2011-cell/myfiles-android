@@ -63,6 +63,11 @@ class PaneState(private val scope: CoroutineScope, private val c: AppContainer) 
         load()
     }
 
+    /** Sets the folder without loading it (used for tabs restored in the background). */
+    fun prepare(loc: Location) {
+        location = loc
+    }
+
     fun load(silent: Boolean = false) {
         job?.cancel()
         val loc = location
@@ -166,13 +171,18 @@ sealed interface DialogReq {
     data class Delete(val entries: List<FileEntry>, val pane: PaneState?) : DialogReq
     data class Details(val entry: FileEntry) : DialogReq
     data class Extract(val file: File) : DialogReq
+    data class ToVault(val entries: List<FileEntry>, val pane: PaneState?) : DialogReq
     data class Compress(val entries: List<FileEntry>, val destDir: String, val pane: PaneState?) : DialogReq
     data class Actions(val entry: FileEntry, val pane: PaneState?) : DialogReq
 }
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     val c: AppContainer = (app as MyFilesApp).container
-    val paneA = PaneState(viewModelScope, c)
+    /** Folder tabs of the main pane; [paneA] is the one on screen. */
+    val tabs = androidx.compose.runtime.mutableStateListOf<PaneState>()
+    var currentTab by mutableIntStateOf(0)
+        private set
+    val paneA: PaneState get() = tabs[currentTab.coerceIn(0, tabs.lastIndex)]
     val paneB = PaneState(viewModelScope, c)
 
     var activePane by mutableIntStateOf(0)
@@ -189,9 +199,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun other(p: PaneState): PaneState = if (p === paneA) paneB else paneA
 
     init {
-        val last = c.settings.lastPath
-        if (last.isNotEmpty() && File(last).isDirectory) paneA.open(Location.Local(last), addHistory = false)
-        else paneA.load()
+        val saved = c.settings.tabs.filter { File(it).isDirectory }
+        if (saved.size > 1) {
+            saved.forEach { tabs += PaneState(viewModelScope, c).also { p -> p.prepare(Location.Local(it)) } }
+            currentTab = c.settings.currentTab.coerceIn(0, tabs.lastIndex)
+            paneA.load()
+        } else {
+            tabs += PaneState(viewModelScope, c)
+            val last = c.settings.lastPath
+            if (last.isNotEmpty() && File(last).isDirectory) paneA.open(Location.Local(last), addHistory = false)
+            else paneA.load()
+        }
         paneB.load()
         viewModelScope.launch {
             c.ops.changes.collect {
@@ -200,6 +218,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 tick++
             }
         }
+    }
+
+    fun newTab(loc: Location = paneA.location) {
+        val p = PaneState(viewModelScope, c)
+        p.open(loc, addHistory = false)
+        tabs += p
+        currentTab = tabs.lastIndex
+        activePane = 0
+        saveTabs()
+    }
+
+    fun selectTab(i: Int) {
+        if (i !in tabs.indices) return
+        currentTab = i
+        activePane = 0
+        tabs[i].load(silent = tabs[i].items.isNotEmpty())
+        saveTabs()
+    }
+
+    fun closeTab(i: Int) {
+        if (tabs.size <= 1 || i !in tabs.indices) return
+        tabs.removeAt(i)
+        if (i < currentTab || currentTab > tabs.lastIndex) currentTab = (currentTab - 1).coerceAtLeast(0)
+        paneA.load(silent = paneA.items.isNotEmpty())
+        saveTabs()
+    }
+
+    fun saveTabs() {
+        c.settings.tabs = if (tabs.size > 1) tabs.mapNotNull { (it.location as? Location.Local)?.path } else emptyList()
+        c.settings.currentTab = currentTab
     }
 
     fun onResume() {
@@ -241,7 +289,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             FileCategory.TEXT -> ViewerKind.TEXT
             FileCategory.PDF -> ViewerKind.PDF
             FileCategory.ARCHIVE -> {
-                if (file.extension.equals("zip", true)) dialog = DialogReq.Extract(file)
+                if (com.personal.myfiles.core.Archives.isSupported(file)) dialog = DialogReq.Extract(file)
                 else openExternal(ctx, file)
                 return
             }

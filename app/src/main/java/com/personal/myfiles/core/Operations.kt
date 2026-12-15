@@ -26,12 +26,8 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.nio.charset.Charset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
-import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
-import java.util.zip.ZipOutputStream
 
 data class Op(
     val id: Long,
@@ -49,6 +45,7 @@ class OperationManager(
     private val ctx: Context,
     private val reg: FsRegistry,
     private val trash: TrashManager,
+    private val vault: Vault,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _ops = MutableStateFlow<List<Op>>(emptyList())
@@ -232,41 +229,18 @@ class OperationManager(
         }
     }
 
-    fun compress(entries: List<FileEntry>, destDir: String, zipName: String): Long =
-        launchOp("ضغط $zipName") { r ->
+    fun compress(entries: List<FileEntry>, destDir: String, zipName: String, password: CharArray? = null): Long =
+        launchOp((if (password != null && password.isNotEmpty()) "ضغط محمي " else "ضغط ") + zipName) { r ->
             val files = entries.mapNotNull { it.file }
-            var target = File(destDir, if (zipName.endsWith(".zip", true)) zipName else "$zipName.zip")
+            val base = zipName.removeSuffix(".zip").removeSuffix(".ZIP")
+            var target = File(destDir, "$base.zip")
             var n = 1
             while (target.exists()) {
-                target = File(destDir, "${zipName.removeSuffix(".zip")} ($n).zip"); n++
+                target = File(destDir, "$base ($n).zip"); n++
             }
             r.total(files.sumOf { f -> if (f.isDirectory) f.walkTopDown().filter { it.isFile }.sumOf { it.length() } else f.length() })
             try {
-                ZipOutputStream(BufferedOutputStream(FileOutputStream(target))).use { zos ->
-                    val buf = ByteArray(128 * 1024)
-                    for (root in files) {
-                        val base = root.parentFile ?: root
-                        for (f in root.walkTopDown()) {
-                            currentCoroutineContext().ensureActive()
-                            val rel = f.relativeTo(base).path.replace('\\', '/')
-                            if (f.isDirectory) {
-                                zos.putNextEntry(ZipEntry("$rel/")); zos.closeEntry()
-                            } else {
-                                val ze = ZipEntry(rel); ze.time = f.lastModified()
-                                zos.putNextEntry(ze)
-                                BufferedInputStream(f.inputStream()).use { inp ->
-                                    while (true) {
-                                        val k = inp.read(buf)
-                                        if (k < 0) break
-                                        zos.write(buf, 0, k)
-                                        r.add(k.toLong(), f.name)
-                                    }
-                                }
-                                zos.closeEntry()
-                            }
-                        }
-                    }
-                }
+                Archives.createZip(target, files, password) { b, name -> r.add(b, name) }
             } catch (e: Throwable) {
                 withContext(NonCancellable) { target.delete() }
                 throw e
@@ -275,46 +249,51 @@ class OperationManager(
             "تم إنشاء ${target.name}"
         }
 
-    private fun openZip(file: File): ZipFile {
-        val zf = ZipFile(file, Charsets.UTF_8)
-        return try {
-            zf.entries().toList().size
-            zf
-        } catch (e: Exception) {
-            runCatching { zf.close() }
-            ZipFile(file, Charset.forName("IBM437"))
-        }
-    }
-
-    fun extract(zip: File, destDir: File): Long = launchOp("فك ضغط ${zip.name}") { r ->
-        destDir.mkdirs()
-        val canonicalDest = destDir.canonicalPath
-        openZip(zip).use { zf ->
-            val entries = zf.entries().toList()
-            r.total(entries.sumOf { maxOf(0L, it.size) })
-            val buf = ByteArray(128 * 1024)
-            for (ze in entries) {
-                currentCoroutineContext().ensureActive()
-                val out = File(destDir, ze.name)
-                if (!out.canonicalPath.startsWith(canonicalDest)) continue
-                if (ze.isDirectory) { out.mkdirs(); continue }
-                out.parentFile?.mkdirs()
-                zf.getInputStream(ze).use { inp ->
-                    BufferedOutputStream(FileOutputStream(out)).use { os ->
-                        while (true) {
-                            val k = inp.read(buf)
-                            if (k < 0) break
-                            os.write(buf, 0, k)
-                            r.add(k.toLong(), out.name)
-                        }
-                    }
-                }
-                if (ze.time > 0) out.setLastModified(ze.time)
-            }
+    fun extract(archive: File, destDir: File, password: CharArray? = null): Long = launchOp("فك ضغط ${archive.name}") { r ->
+        r.total(Archives.totalSize(archive, password))
+        val existed = destDir.exists()
+        try {
+            Archives.extract(archive, destDir, password) { b, name -> r.add(b, name) }
+        } catch (e: Throwable) {
+            if (!existed) withContext(NonCancellable) { destDir.deleteRecursively() }
+            throw e
         }
         r.scanned += destDir.walkTopDown().take(500).map { it.path }.toList()
         "تم فك الضغط إلى ${destDir.name}"
     }
+
+    /* ---------------- vault ---------------- */
+
+    fun moveToVault(entries: List<FileEntry>): Long = launchOp("نقل إلى الخزنة") { r ->
+        val roots = entries.mapNotNull { it.file }
+        val files = roots.flatMap { if (it.isDirectory) it.walkTopDown().filter { f -> f.isFile }.toList() else listOf(it) }
+        r.total(files.sumOf { it.length() })
+        for (f in files) {
+            currentCoroutineContext().ensureActive()
+            vault.add(f) { b -> r.add(b, f.name) }
+            if (!f.delete()) throw IOException("شُفّر ${f.name} لكن تعذّر حذف الأصل")
+            r.scanned += f.path
+        }
+        roots.filter { it.isDirectory }.forEach { d ->
+            if (d.walkTopDown().none { it.isFile }) d.deleteRecursively()
+        }
+        "نُقل ${files.size} ملف إلى الخزنة"
+    }
+
+    fun exportFromVault(items: List<Vault.Item>, destDir: File?, removeAfter: Boolean): Long =
+        launchOp(if (removeAfter) "استعادة من الخزنة" else "حفظ نسخة من الخزنة") { r ->
+            r.total(items.sumOf { it.size })
+            for (item in items) {
+                currentCoroutineContext().ensureActive()
+                val dir = destDir ?: (File(item.original).parentFile ?: File(Storage.primaryPath, "Download"))
+                dir.mkdirs()
+                val target = uniqueTarget(reg.local, dir.path, item.name)
+                vault.export(item, File(target)) { b -> r.add(b, item.name) }
+                if (removeAfter) vault.remove(item)
+                r.scanned += target
+            }
+            if (removeAfter) "استُعيدت الملفات" else "حُفظت نسخة"
+        }
 
     /** Download a remote file to the cache so it can be opened locally. */
     fun fetch(entry: FileEntry, onDone: (File) -> Unit): Long = launchOp("تنزيل ${entry.name}") { r ->
@@ -332,5 +311,6 @@ class AppContainer(context: Context) {
     val connections = ConnectionStore(context)
     val registry = FsRegistry(connections)
     val trash = TrashManager(context)
-    val ops = OperationManager(context, registry, trash)
+    val vault = Vault(context)
+    val ops = OperationManager(context, registry, trash, vault)
 }

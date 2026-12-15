@@ -70,6 +70,14 @@ class AppSettings(context: Context) {
         get() = p.getString("lastPath", "") ?: ""
         set(v) { p.edit().putString("lastPath", v).apply() }
 
+    /** Open folder tabs (local paths), restored on the next launch. */
+    var tabs: List<String>
+        get() = (p.getString("tabs", "") ?: "").split('\n').filter { it.isNotBlank() }
+        set(v) { p.edit().putString("tabs", v.joinToString("\n")).apply() }
+    var currentTab: Int
+        get() = p.getInt("curTab", 0)
+        set(v) { p.edit().putInt("curTab", v).apply() }
+
     val favorites: Set<String> get() = _favorites
 
     fun isFavorite(path: String) = path in _favorites

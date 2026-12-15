@@ -5,6 +5,7 @@ package com.personal.myfiles.ui.browse
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -85,15 +86,30 @@ fun DialogHost(vm: MainViewModel, nav: NavController) {
             dismiss()
         }
 
-        is DialogReq.Compress -> NameDialog(
-            "ضغط إلى ZIP",
+        is DialogReq.Compress -> CompressDialog(
             (if (req.entries.size == 1) req.entries[0].name.substringBeforeLast('.') else "أرشيف") + ".zip",
-            true, "ضغط", dismiss,
-        ) { name ->
-            vm.c.ops.compress(req.entries, req.destDir, name)
+            dismiss,
+        ) { name, password ->
+            vm.c.ops.compress(req.entries, req.destDir, name, password)
             req.pane?.clearSelection()
             dismiss()
         }
+
+        is DialogReq.ToVault -> AlertDialog(
+            onDismissRequest = dismiss,
+            icon = { Icon(Icons.Rounded.Lock, null) },
+            title = { Text("نقل إلى الخزنة؟") },
+            text = {
+                Text(
+                    (if (req.entries.size == 1) "«${req.entries[0].name}»" else itemsLabel(req.entries.size)) +
+                        "\nتُشفَّر الملفات وتُحذف نسختها الأصلية، ولا تظهر إلا داخل الخزنة."
+                )
+            },
+            confirmButton = {
+                Button(onClick = { vm.c.ops.moveToVault(req.entries); req.pane?.clearSelection(); dismiss() }) { Text("نقل وتشفير") }
+            },
+            dismissButton = { TextButton(onClick = dismiss) { Text("إلغاء") } },
+        )
 
         is DialogReq.Delete -> {
             val canTrash = vm.c.settings.useTrash && req.entries.all { it.isLocal }
@@ -126,24 +142,7 @@ fun DialogHost(vm: MainViewModel, nav: NavController) {
             )
         }
 
-        is DialogReq.Extract -> AlertDialog(
-            onDismissRequest = dismiss,
-            icon = { Icon(Icons.Rounded.Unarchive, null) },
-            title = { Text("فك الضغط") },
-            text = { Text("«${req.file.name}»") },
-            confirmButton = {
-                Button(onClick = {
-                    val dest = File(req.file.parentFile, req.file.nameWithoutExtension)
-                    vm.c.ops.extract(req.file, dest); dismiss()
-                }) { Text("إلى مجلد جديد") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { vm.c.ops.extract(req.file, req.file.parentFile ?: req.file); dismiss() }) { Text("هنا") }
-                    TextButton(onClick = { openExternal(ctx, req.file); dismiss() }) { Text("فتح بتطبيق آخر") }
-                }
-            },
-        )
+        is DialogReq.Extract -> ArchiveSheet(vm, req.file, dismiss)
 
         is DialogReq.Details -> {
             val wide = LocalConfiguration.current.screenWidthDp >= 840
@@ -245,6 +244,10 @@ private fun ActionsSheet(vm: MainViewModel, nav: NavController, e: FileEntry, pa
         HorizontalDivider()
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             SheetItem(Icons.Rounded.FileOpen, "فتح") { dismiss(); vm.openEntry(e, nav, ctx, pane) }
+            if (e.isDir) SheetItem(Icons.Rounded.Tab, "فتح في لسان جديد") {
+                dismiss(); vm.newTab(e.location)
+                if (nav.currentDestination?.route != "browse") nav.navigate("browse") { launchSingleTop = true }
+            }
             val f = e.file
             if (f != null && !e.isDir) {
                 SheetItem(Icons.Rounded.OpenInNew, "فتح باستخدام…") { dismiss(); openExternal(ctx, f) }
@@ -260,7 +263,8 @@ private fun ActionsSheet(vm: MainViewModel, nav: NavController, e: FileEntry, pa
             SheetItem(Icons.Rounded.DriveFileRenameOutline, "إعادة التسمية") { vm.dialog = DialogReq.Rename(e, pane) }
             if (f != null) {
                 SheetItem(Icons.Rounded.Archive, "ضغط") { vm.dialog = DialogReq.Compress(listOf(e), f.parent ?: f.path, pane) }
-                if (e.ext == "zip") SheetItem(Icons.Rounded.Unarchive, "فك الضغط") { vm.dialog = DialogReq.Extract(f) }
+                if (!e.isDir && com.personal.myfiles.core.Archives.isSupported(f)) SheetItem(Icons.Rounded.Unarchive, "فك الضغط") { vm.dialog = DialogReq.Extract(f) }
+                SheetItem(Icons.Rounded.Lock, "نقل إلى الخزنة") { vm.dialog = DialogReq.ToVault(listOf(e), pane) }
                 val fav = s.isFavorite(f.path)
                 SheetItem(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (fav) "إزالة من المفضلة" else "إضافة للمفضلة") {
                     dismiss(); s.toggleFavorite(f.path)
@@ -284,3 +288,124 @@ private fun SheetItem(icon: ImageVector, label: String, danger: Boolean = false,
         Text(label, style = MaterialTheme.typography.bodyLarge, color = color)
     }
 }
+
+@Composable
+private fun CompressDialog(initial: String, onDismiss: () -> Unit, onConfirm: (String, CharArray?) -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    var protect by remember { mutableStateOf(false) }
+    var pass by remember { mutableStateOf("") }
+    var pass2 by remember { mutableStateOf("") }
+    var show by remember { mutableStateOf(false) }
+    val mismatch = protect && pass2.isNotEmpty() && pass != pass2
+    val ok = name.isNotBlank() && !name.contains('/') && (!protect || (pass.length >= 4 && pass == pass2))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("ضغط إلى ZIP") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("اسم الملف") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth().clickable { protect = !protect }, verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Lock, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(12.dp))
+                    Text("حماية بكلمة مرور (AES-256)", Modifier.weight(1f))
+                    Switch(checked = protect, onCheckedChange = { protect = it })
+                }
+                if (protect) {
+                    val vt = if (show) androidx.compose.ui.text.input.VisualTransformation.None
+                    else androidx.compose.ui.text.input.PasswordVisualTransformation()
+                    OutlinedTextField(
+                        pass, { pass = it }, label = { Text("كلمة المرور (4 أحرف على الأقل)") }, singleLine = true,
+                        visualTransformation = vt, modifier = Modifier.fillMaxWidth(),
+                        trailingIcon = {
+                            IconButton(onClick = { show = !show }) { Icon(if (show) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null) }
+                        },
+                    )
+                    OutlinedTextField(
+                        pass2, { pass2 = it }, label = { Text("تأكيد كلمة المرور") }, singleLine = true,
+                        visualTransformation = vt, isError = mismatch, modifier = Modifier.fillMaxWidth(),
+                        supportingText = { if (mismatch) Text("كلمتا المرور غير متطابقتين") },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(enabled = ok, onClick = { onConfirm(name.trim(), if (protect) pass.toCharArray() else null) }) { Text("ضغط") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } },
+    )
+}
+
+@Composable
+private fun ArchiveSheet(vm: MainViewModel, file: File, dismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val kind = com.personal.myfiles.core.Archives.kind(file)
+    var password by remember { mutableStateOf("") }
+    var tried by remember { mutableIntStateOf(0) }
+    val encrypted by produceState(false, file) { value = com.personal.myfiles.core.Archives.isEncrypted(file) }
+    val listing by produceState<Result<List<com.personal.myfiles.core.Archives.Entry>>?>(null, file, tried) {
+        value = runCatching { com.personal.myfiles.core.Archives.list(file, password.toCharArray().takeIf { password.isNotEmpty() }, 300) }
+    }
+    val pw = password.toCharArray().takeIf { password.isNotEmpty() }
+    ModalBottomSheet(onDismissRequest = dismiss) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FileThumb(file.toEntryCompat(), 48.dp)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(file.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val l = listing?.getOrNull()
+                    Text(
+                        listOfNotNull(kind?.label, formatSize(file.length()), l?.let { itemsLabel(it.count { e -> !e.isDir }) },
+                            if (encrypted) "محمي بكلمة مرور" else null).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (encrypted || listing?.exceptionOrNull() is com.personal.myfiles.core.Archives.PasswordNeeded) {
+                OutlinedTextField(
+                    password, { password = it }, label = { Text("كلمة المرور") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    leadingIcon = { Icon(Icons.Rounded.Key, null) },
+                    trailingIcon = { TextButton(onClick = { tried++ }) { Text("عرض") } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
+                val res = listing
+                when {
+                    res == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    res.isFailure -> Text(res.exceptionOrNull()?.message ?: "تعذّرت قراءة المحتوى", Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else -> androidx.compose.foundation.lazy.LazyColumn(contentPadding = PaddingValues(vertical = 6.dp)) {
+                        val entries = res.getOrNull().orEmpty()
+                        items(entries.size) { i ->
+                            val e = entries[i]
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(if (e.isDir) Icons.Rounded.Folder else Icons.Rounded.InsertDriveFile, null, Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.width(10.dp))
+                                Text(e.name.trimEnd('/'), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (!e.isDir && e.size >= 0) Text(formatSize(e.size), style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+            val needPw = encrypted && password.isEmpty()
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = !needPw, modifier = Modifier.weight(1f), onClick = {
+                    val base = file.name.removeSuffix(".gz").removeSuffix(".bz2").removeSuffix(".xz").substringBeforeLast('.')
+                    vm.c.ops.extract(file, File(file.parentFile, base.ifEmpty { "مستخرج" }), pw); dismiss()
+                }) { Text("فك إلى مجلد جديد") }
+                OutlinedButton(enabled = !needPw, onClick = { vm.c.ops.extract(file, file.parentFile ?: file, pw); dismiss() }) { Text("هنا") }
+            }
+            TextButton(onClick = { openExternal(ctx, file); dismiss() }) {
+                Icon(Icons.Rounded.OpenInNew, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("فتح بتطبيق آخر")
+            }
+        }
+    }
+}
+
+private fun File.toEntryCompat(): FileEntry = FileEntry(Location.Local(path), name, false, length(), lastModified())

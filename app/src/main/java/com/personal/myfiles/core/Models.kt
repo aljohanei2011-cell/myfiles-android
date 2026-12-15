@@ -99,7 +99,7 @@ enum class FileCategory(val label: String) {
             "java", "py", "c", "cpp", "h", "sh", "ini", "conf", "cfg", "yml", "yaml", "properties",
             "gradle", "svg", "sql", "srt", "vtt", "toml", "env"
         )
-        val ARCHIVE_EXT = setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz")
+        val ARCHIVE_EXT = setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz")
 
         fun of(name: String, isDir: Boolean): FileCategory {
             if (isDir) return FOLDER
