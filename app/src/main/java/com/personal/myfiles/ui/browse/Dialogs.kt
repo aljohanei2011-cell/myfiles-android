@@ -23,6 +23,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
 import com.personal.myfiles.core.FileEntry
 import com.personal.myfiles.core.Location
@@ -44,7 +45,7 @@ import java.io.File
 fun DialogHost(vm: MainViewModel, nav: NavController) {
     val req = vm.dialog ?: return
     val dismiss = { vm.dialog = null }
-    val scope = rememberCoroutineScope()
+    val scope = vm.viewModelScope
     val ctx = LocalContext.current
     when (req) {
         is DialogReq.Rename -> NameDialog(

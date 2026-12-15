@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,7 +109,7 @@ fun BrowserPane(vm: MainViewModel, pane: PaneState, index: Int, nav: NavControll
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             if (pane.selectionMode) SelectionTopBar(vm, pane)
-            else PaneTopBar(vm, pane, index, nav)
+            else PaneTopBar(vm, pane, index, nav, visible.size)
         },
         bottomBar = {
             when {
@@ -150,7 +151,11 @@ fun BrowserPane(vm: MainViewModel, pane: PaneState, index: Int, nav: NavControll
                     )
                 }
             }
-            Box(Modifier.fillMaxSize()) {
+            PullToRefreshBox(
+                isRefreshing = pane.loading && pane.items.isNotEmpty(),
+                onRefresh = { pane.load() },
+                modifier = Modifier.fillMaxSize(),
+            ) {
                 when {
                     pane.loading && pane.items.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                     pane.error != null -> ErrorState(pane.error ?: "", Modifier.align(Alignment.Center)) { pane.load() }
@@ -188,14 +193,13 @@ fun BrowserPane(vm: MainViewModel, pane: PaneState, index: Int, nav: NavControll
                         }
                     }
                 }
-                if (pane.loading && pane.items.isNotEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
             }
         }
     }
 }
 
 @Composable
-private fun PaneTopBar(vm: MainViewModel, pane: PaneState, index: Int, nav: NavController) {
+private fun PaneTopBar(vm: MainViewModel, pane: PaneState, index: Int, nav: NavController, count: Int) {
     val s = vm.c.settings
     var menu by remember { mutableStateOf(false) }
     val canDual = LocalConfiguration.current.screenWidthDp >= 600
@@ -209,7 +213,7 @@ private fun PaneTopBar(vm: MainViewModel, pane: PaneState, index: Int, nav: NavC
             Column {
                 Text(pane.title(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    itemsLabel(pane.visible().size),
+                    itemsLabel(count),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

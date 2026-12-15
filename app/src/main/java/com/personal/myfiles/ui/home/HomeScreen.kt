@@ -267,7 +267,7 @@ private fun CategoryTile(c: Cat, count: Int?, modifier: Modifier, onClick: () ->
         Spacer(Modifier.height(6.dp))
         Text(c.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
-            count?.let { "%,d".format(it) } ?: " ",
+            count?.let { String.format(java.util.Locale.US, "%,d", it) } ?: " ",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }

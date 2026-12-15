@@ -120,7 +120,7 @@ object Storage {
                 }
             }
         }
-        out
+        out.distinctBy { it.location.key }
     }
 
     suspend fun count(key: String): Int = withContext(Dispatchers.IO) {

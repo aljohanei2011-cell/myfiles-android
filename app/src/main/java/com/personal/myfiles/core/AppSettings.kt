@@ -65,6 +65,11 @@ class AppSettings(context: Context) {
         get() = _confirmDelete.value
         set(v) { _confirmDelete.value = v; p.edit().putBoolean("confirmDelete", v).apply() }
 
+    /** Last local folder opened, so the app reopens where you left off. */
+    var lastPath: String
+        get() = p.getString("lastPath", "") ?: ""
+        set(v) { p.edit().putString("lastPath", v).apply() }
+
     val favorites: Set<String> get() = _favorites
 
     fun isFavorite(path: String) = path in _favorites

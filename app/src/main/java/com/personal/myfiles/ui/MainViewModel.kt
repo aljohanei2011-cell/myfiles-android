@@ -25,6 +25,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class PaneState(private val scope: CoroutineScope, private val c: AppContainer) {
@@ -57,6 +59,7 @@ class PaneState(private val scope: CoroutineScope, private val c: AppContainer) 
         location = loc
         selected = emptySet()
         filter = null
+        if (loc is Location.Local) c.settings.lastPath = loc.path
         load()
     }
 
@@ -186,7 +189,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun other(p: PaneState): PaneState = if (p === paneA) paneB else paneA
 
     init {
-        paneA.load()
+        val last = c.settings.lastPath
+        if (last.isNotEmpty() && File(last).isDirectory) paneA.open(Location.Local(last), addHistory = false)
+        else paneA.load()
         paneB.load()
         viewModelScope.launch {
             c.ops.changes.collect {
@@ -243,12 +248,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             FileCategory.APK -> { openExternal(ctx, file, chooser = false); return }
             else -> { openExternal(ctx, file); return }
         }
-        val siblings = if (kind == ViewerKind.IMAGE) {
-            file.parentFile?.listFiles()?.filter { FileCategory.of(it.name, false) == FileCategory.IMAGE }
-                ?.sortedWith { a, b -> com.personal.myfiles.core.NaturalOrder.compare(a.name, b.name) } ?: listOf(file)
-        } else emptyList()
-        viewer = ViewerRequest(file, kind, siblings)
-        nav.navigate("viewer")
+        viewModelScope.launch {
+            // Listing a big camera folder can take a moment: keep it off the main thread.
+            val siblings = if (kind == ViewerKind.IMAGE) withContext(Dispatchers.IO) {
+                file.parentFile?.listFiles()?.filter { FileCategory.of(it.name, false) == FileCategory.IMAGE }
+                    ?.sortedWith { a, b -> com.personal.myfiles.core.NaturalOrder.compare(a.name, b.name) } ?: listOf(file)
+            } else emptyList()
+            viewer = ViewerRequest(file, kind, siblings)
+            nav.navigate("viewer")
+        }
     }
 
     fun copyToClipboard(entries: List<FileEntry>, cut: Boolean, ctx: Context) {

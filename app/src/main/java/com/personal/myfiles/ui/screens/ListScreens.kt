@@ -323,15 +323,22 @@ fun AnalyzerScreen(vm: MainViewModel, nav: NavController) {
     var result by remember { mutableStateOf<com.personal.myfiles.core.Analyzer.Result?>(null) }
     var run by remember { mutableIntStateOf(0) }
     var chosen by remember { mutableStateOf(setOf<String>()) }
+    var removed by remember { mutableStateOf(setOf<String>()) }
     LaunchedEffect(run) {
         result = null
         chosen = emptySet()
+        removed = emptySet()
         result = com.personal.myfiles.core.Analyzer.scan(File(Storage.primaryPath)) { scanned = it }
     }
-    val r = result
+    val r = result?.let { res ->
+        if (removed.isEmpty()) res else res.copy(
+            largest = res.largest.filterNot { it.location.key in removed },
+            duplicates = res.duplicates.map { g -> g.filterNot { it.location.key in removed } }.filter { it.size > 1 },
+        )
+    }
     Scaffold(
         topBar = {
-            BackTopBar("تحليل المساحة", nav, r?.let { "${"%,d".format(it.fileCount)} ملف · ${formatSize(it.totalBytes)}" }) {
+            BackTopBar("تحليل المساحة", nav, r?.let { "${String.format(java.util.Locale.US, "%,d", it.fileCount)} ملف · ${formatSize(it.totalBytes)}" }) {
                 IconButton(onClick = { run++ }) { Icon(Icons.Rounded.Refresh, "إعادة الفحص") }
             }
         },
@@ -344,7 +351,7 @@ fun AnalyzerScreen(vm: MainViewModel, nav: NavController) {
                         Modifier.weight(1f).padding(horizontal = 16.dp),
                     )
                     Button(
-                        onClick = { vm.c.ops.delete(all, vm.c.settings.useTrash); chosen = emptySet(); run++ },
+                        onClick = { vm.c.ops.delete(all, vm.c.settings.useTrash); removed = removed + chosen; chosen = emptySet() },
                         modifier = Modifier.padding(end = 12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
                     ) {
@@ -358,7 +365,7 @@ fun AnalyzerScreen(vm: MainViewModel, nav: NavController) {
             Column(Modifier.padding(pad).fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator()
                 Spacer(Modifier.height(16.dp))
-                Text("جارٍ فحص الملفات… ${"%,d".format(scanned)}")
+                Text("جارٍ فحص الملفات… ${String.format(java.util.Locale.US, "%,d", scanned)}")
             }
             return@Scaffold
         }
